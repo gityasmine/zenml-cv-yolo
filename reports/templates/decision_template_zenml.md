@@ -71,3 +71,35 @@ Le run `grid_e3_sz320` a exactement la même configuration que le baseline : Zen
   - **CT** : un job planifié (`schedule:`) ou déclenché quand `dvc.lock` change (nouvelles données) relance le pipeline complet.
   - **Porte de promotion** : le step `evaluate_yolo` renvoie déjà `staging_candidate`. La CI lit ce rapport et, s'il est positif et meilleur que le modèle en Staging, enregistre la version dans le Model Registry MLflow.
   - **Prérequis** : une stack distante, avec un serveur ZenML et un stockage S3 accessibles depuis les runners.
+
+## 6. Questions de compréhension (section 5 du sujet)
+
+**À quoi servent concrètement `@step` et `@pipeline` ?**
+
+- **`@step`** transforme une fonction Python en étape suivie par ZenML :
+  - ses **sorties** (annotées, par ex. `Annotated[Path, "yolo_weights"]`) deviennent des **artefacts versionnés**, sérialisés dans l'artifact store (MinIO) ;
+  - ses **entrées et paramètres** sont enregistrés ;
+  - son statut (réussi, échoué, en cache) et ses logs remontent au serveur ;
+  - elle peut être **mise en cache** (`enable_cache`) et recevoir des réglages de stack, ici `experiment_tracker=...`, qui ouvre automatiquement un run MLflow.
+- **`@pipeline`** décrit **l'enchaînement** des steps. Appeler `yolo_training_pipeline(...)` ne lance pas le code directement : ZenML construit d'abord le **graphe (DAG)** à partir des dépendances de données (dataset → poids et métriques → rapport), l'enregistre sur le serveur, puis le fait exécuter par l'**orchestrateur de la stack active** (ici `local_orch`). Changer d'orchestrateur, par exemple pour Kubernetes, ne demande aucune modification du code.
+
+**Quels artefacts produit chaque step ?**
+
+| Step | Artefacts ZenML (MinIO) | Côté MLflow |
+|---|---|---|
+| `prepare_tiny_coco_dataset` | `dataset_info` : nombre d'images par split et md5 DVC du dataset. Métadonnée `dataset`. | — |
+| `train_yolo_tiny` | `yolo_weights` (fichier `best.pt`), `val_metrics` (précision, rappel, mAP50, mAP50-95), `mlflow_run_id` | Run complet : paramètres, métriques finales et par epoch, plots (`results.png`, matrice de confusion, courbes PR/F1, prédictions), poids `best.pt`, tag `dataset_dvc_md5` |
+| `evaluate_yolo` | `evaluation_report` : métriques val et test, seuils, verdict `staging_candidate` | Métriques `test_*` et tag `staging_candidate` ajoutés au run de l'entraînement |
+
+Chaque step produit aussi ses **logs**, stockés dans `s3://zenml-artifacts/logs`.
+
+**Qu'est-ce qui est stocké où ?**
+
+- **ZenML Server** (base MySQL) contient les **métadonnées** :
+  - les pipelines, leurs versions et les DAG ;
+  - les runs et les steps, avec leur statut, leur durée et l'information de cache ;
+  - les stacks, leurs composants et les secrets ;
+  - les liens vers les artefacts et les métadonnées loggées (`log_metadata`).
+- **MinIO, bucket `zenml-artifacts`**, contient le **contenu** des artefacts ZenML (sorties sérialisées de chaque step) et les logs des steps. Ce sont ces fichiers qu'on relit avec `artifact.load()`.
+- **MLflow** (SQLite et bucket MinIO `mlflow-artifacts`) contient le **suivi d'expérience** : paramètres, métriques et courbes, artefacts d'entraînement à inspecter (plots, poids), ainsi que l'écran de comparaison entre runs.
+- **Le lien entre les deux** : le run MLflow porte le nom du run ZenML, et le run ZenML garde l'identifiant du run MLflow (artefact `mlflow_run_id`).
