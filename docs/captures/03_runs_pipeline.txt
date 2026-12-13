@@ -1,0 +1,18 @@
+=== Runs du pipeline yolo_training_pipeline (ZenML Server) ===
+run                                           statut       durée  steps (cache)
+baseline_e3_sz320_2026_12_13_13_14_25_454852  completed    18.0s  prepare_tiny_coco_dataset, train_yolo_tiny, evaluate_yolo
+grid_e3_sz320_2026_12_13_13_14_54_794303      completed     3.0s  prepare_tiny_coco_dataset, train_yolo_tiny (cache), evaluate_yolo (cache)
+grid_e5_sz320_2026_12_13_13_14_58_208067      completed    20.0s  prepare_tiny_coco_dataset, train_yolo_tiny, evaluate_yolo
+grid_e3_sz416_2026_12_13_13_15_18_297715      completed    17.0s  prepare_tiny_coco_dataset, train_yolo_tiny, evaluate_yolo
+grid_e5_sz416_2026_12_13_13_15_35_916949      completed    23.0s  prepare_tiny_coco_dataset, train_yolo_tiny, evaluate_yolo
+
+=== Runs MLflow (expérience cv_yolo_tiny_zenml) ===
+run MLflow epochs imgsz | val mAP50 val mAP50-95  val P  val R | test mAP50 test mAP50-95 test P test R  staging_candidate
+5159947d        3   320 |     0.710        0.519  0.863  0.677 |      0.663         0.428  0.902  0.553  True
+f3f8e226        5   320 |     0.697        0.511  0.865  0.677 |      0.658         0.425  0.898  0.553  True
+e262695f        3   416 |     0.784        0.615  0.940  0.710 |      0.725         0.453  0.797  0.660  True
+0f3e4bc4        5   416 |     0.778        0.589  0.956  0.702 |      0.763         0.481  0.866  0.689  True
+
+=== Runs MLflow (expérience cv_yolo_tiny_script) ===
+run MLflow epochs imgsz | val mAP50 val mAP50-95  val P  val R | test mAP50 test mAP50-95 test P test R  staging_candidate
+88bcc70d        3   320 |     0.710        0.519  0.863  0.677 |        -             -      -      -    -

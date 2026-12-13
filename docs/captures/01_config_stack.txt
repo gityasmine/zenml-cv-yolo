@@ -1,0 +1,32 @@
+$ zenml experiment-tracker register mlflow_tracker --flavor=mlflow --tracking_uri=http://localhost:5001 --tracking_token=dummy-token
+http://localhost:8081/components/11bbab66-d31c-4038-a02d-263421fe6810
+$ zenml secret create minio_zenml_secret --aws_access_key_id=*** --aws_secret_access_key=***
+Secret 'minio_zenml_secret' successfully created.
+$ zenml artifact-store register minio_artifacts --flavor=s3 --path=s3://zenml-artifacts --authentication_secret=minio_zenml_secret --client_kwargs='{"endpoint_url": "http://localhost:9000", "region_name": "us-east-1"}'
+http://localhost:8081/components/f88dddfb-7840-4c57-a24a-b31fed1423de
+$ zenml orchestrator register local_orch --flavor=local
+http://localhost:8081/components/fc616120-a4ec-4854-8135-fdf724e2f3fb
+$ zenml stack register mlflow_stack -o local_orch -a minio_artifacts -e mlflow_tracker
+Dashboard URL: http://localhost:8081/stacks
+$ zenml stack set mlflow_stack
+Active repository stack set to: 'mlflow_stack'
+
+# Correctif : le ZenML Server (conteneur) réécrit localhost -> host.docker.internal, non résolu sur le Mac
+$ zenml artifact-store update minio_artifacts --client_kwargs='{"endpoint_url": "http://minio.orb.local:9000", "region_name": "us-east-1"}'
+http://localhost:8081/components/f88dddfb-7840-4c57-a24a-b31fed1423de
+$ zenml stack describe mlflow_stack
+          Stack Configuration           
+╭────────────────────┬─────────────────╮
+│ COMPONENT_TYPE     │ COMPONENT_NAME  │
+├────────────────────┼─────────────────┤
+│ EXPERIMENT_TRACKER │ mlflow_tracker  │
+├────────────────────┼─────────────────┤
+│ ARTIFACT_STORE     │ minio_artifacts │
+├────────────────────┼─────────────────┤
+│ ORCHESTRATOR       │ local_orch      │
+╰────────────────────┴─────────────────╯
+     'mlflow_stack' stack (ACTIVE)      
+No labels are set for this stack.
+Stack 'mlflow_stack' with id 'bd9df784-f9a4-446f-9bef-3284c1b35bc2' is owned by 
+user tp5-cli.
+Dashboard URL: http://localhost:8081/stacks

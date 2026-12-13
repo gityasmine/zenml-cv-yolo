@@ -1,0 +1,6 @@
+=== s3://zenml-artifacts (MinIO) ===
+  zenml-artifacts/evaluate_yolo
+  zenml-artifacts/logs
+  zenml-artifacts/prepare_tiny_coco_dataset
+  zenml-artifacts/train_yolo_tiny
+total objets : 72

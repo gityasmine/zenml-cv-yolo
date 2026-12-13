@@ -1,198 +1,168 @@
-# zenml-cv-yolo
+# TP5 – Pipeline ZenML pour YOLO tiny (DVC + MLflow + MinIO)
 
-Projet MLOps de détection d'objets (YOLO tiny) avec :
+**Yasmine JAOU** · FIA5 · MLOps · Année universitaire 2026-2027
 
-- **DVC** pour le versioning de données (tiny COCO "person")
-- **MLflow + MinIO** pour le tracking d'expériences et artefacts
-- **ZenML + ZenML Server** pour définir et visualiser des pipelines
-- TP4 : exécution directe du script `train_cv.py`
-- TP5 : exécution via un pipeline **ZenML**
+Dépôt : https://github.com/gityasmine/zenml-cv-yolo
+(importé, avec son historique, du dépôt de départ `gitlab.com/tps_mlops/zenml-cv-yolo`)
 
----
+## Objectif
 
-## 1. Démarrer l'infrastructure (MLflow + MinIO + ZenML Server)
+Reprendre l'entraînement YOLO du TP4 et l'exécuter sous forme de **pipeline ZenML** (`data → train → eval`). Les runs sont enregistrés dans un **ZenML Server**, les métriques dans **MLflow** et les artefacts dans **MinIO**.
 
-```bash
-docker compose up -d
-````
+## Livrables
 
-* MLflow UI : [http://localhost:5000](http://localhost:5000)
-* MinIO console : [http://localhost:9001](http://localhost:9001)
-* ZenML Server : [http://localhost:8080](http://localhost:8080)
+| Livrable | Emplacement |
+|---|---|
+| Captures ZenML : runs du pipeline | [`docs/captures/zenml_liste_runs.png`](docs/captures/zenml_liste_runs.png), [`zenml_dag_baseline.jpg`](docs/captures/zenml_dag_baseline.jpg), [`zenml_dag_cache.jpg`](docs/captures/zenml_dag_cache.jpg) |
+| Capture ZenML : stack | [`docs/captures/zenml_stack.png`](docs/captures/zenml_stack.png) |
+| Captures MLflow : liste + comparaison | [`docs/captures/mlflow_liste_runs.jpg`](docs/captures/mlflow_liste_runs.jpg), [`mlflow_comparaison_parallel.png`](docs/captures/mlflow_comparaison_parallel.png), [`mlflow_comparaison_metriques.png`](docs/captures/mlflow_comparaison_metriques.png) |
+| Tableau de décision complété | [`reports/templates/decision_template_zenml.md`](reports/templates/decision_template_zenml.md) |
+| Sorties texte des commandes | [`docs/captures/01_config_stack.txt`](docs/captures/01_config_stack.txt) … [`04_artefacts_minio.txt`](docs/captures/04_artefacts_minio.txt) |
 
----
+## Architecture
 
-## 2. Environnement Python local
-
-Dans ce projet, le **code des pipelines** est exécuté dans votre environnement Python local
-(venv) mais **toute la configuration ZenML + stockage des artefacts** est centralisée
-dans le **ZenML Server** (Docker) et MinIO (bucket S3).
-
-```bash
-python3 -m venv .venv
-source .venv/bin/activate            # Windows: adapter
-pip install --upgrade pip
-pip install -r requirements.txt
+```text
+                       ┌─────────────── ZenML Server (Docker, :8081) ── MySQL
+                       │                 runs, DAG, stack, métadonnées
+ python -m src.zenml_pipelines.run_…    │
+  (orchestrateur local, venv)  ─────────┤
+   1. prepare_tiny_coco_dataset ── dvc pull ◄── MinIO s3://mlops-dvc
+   2. train_yolo_tiny ──────────── run MLflow ─► MLflow (Docker, :5001) ─► MinIO s3://mlflow-artifacts
+   3. evaluate_yolo (split test)   │
+                       └── artefacts des steps ─► MinIO s3://zenml-artifacts
 ```
 
----
+Stack ZenML `mlflow_stack` :
+- orchestrateur `local_orch` (local) ;
+- artifact store `minio_artifacts` (S3 / MinIO) ;
+- experiment tracker `mlflow_tracker` (MLflow).
 
-## 3. Initialiser ZenML et se connecter au serveur
+## Le pipeline
 
-Depuis la racine du projet :
+| Step | Rôle | Artefacts produits (stockés dans MinIO) |
+|---|---|---|
+| `prepare_tiny_coco_dataset` | `dvc pull`, contrôle du nombre d'images par split, md5 DVC du dataset. `enable_cache=False`, car il dépend d'un état externe. | `dataset_info` |
+| `train_yolo_tiny` | Entraînement YOLOv8n. ZenML ouvre automatiquement un run MLflow : paramètres, métriques par epoch, plots, `best.pt`. | `yolo_weights`, `val_metrics`, `mlflow_run_id` |
+| `evaluate_yolo` | Évaluation sur le **split test** (jamais utilisé pour entraîner), métriques `test_*` ajoutées au même run MLflow, verdict selon des seuils. | `evaluation_report` (avec `staging_candidate`) |
+
+La logique YOLO est dans [`src/yolo_core.py`](src/yolo_core.py). Elle est partagée par les steps et par le script brut [`src/train_cv.py`](src/train_cv.py) (approche du TP4).
+
+## Procédure d'exécution
+
+### 1. Infrastructure
 
 ```bash
-# Se connecter au ZenML Server (dans Docker)
-zenml connect http://localhost:8080
+# Ports hôte (macOS : 5000 = Récepteur AirPlay ; ici 8080 était déjà pris par un autre service)
+printf 'MLFLOW_PORT=5001\nZENML_PORT=8081\n' > .env
+docker compose up -d --build
+```
 
-# Initialiser le repo ZenML (si pas déjà fait)
+- MLflow : http://localhost:5001
+- ZenML : http://localhost:8081
+- Console MinIO : http://localhost:9001
+
+Au premier lancement, le ZenML Server demande d'**activer** le serveur en créant le compte admin. On peut le faire dans le dashboard ou via l'API `PUT /api/v1/activate`.
+
+### 2. Environnement Python
+
+```bash
+uv venv -p 3.11 .venv && source .venv/bin/activate
+uv pip install -r requirements.txt
+```
+
+### 3. Connexion au serveur et création de la stack
+
+```bash
+zenml login http://localhost:8081          # ou --api-key avec un compte de service
 zenml init
-
-# Vérifier les stacks disponibles sur le serveur
-zenml stack list
-
-# Sélectionner la stack préconfigurée (créée par l'enseignant)
-zenml stack set mlflow_stack
-
-# (Optionnel) Vérifier la stack active
-zenml stack describe
 ```
 
-La stack `mlflow_stack` est **préconfigurée dans le ZenML Server** (par l’enseignant) avec :
+Le sujet indique `zenml connect`. Cette commande n'existe plus dans ZenML 0.99 : elle est remplacée par `zenml login`.
 
-* un **orchestrateur local** (exécution des steps dans votre venv local) ;
-* un **artifact store S3** sur **MinIO** (bucket `zenml-artifacts`) pour les artefacts ZenML ;
-* un **experiment tracker MLflow** pointant vers le service MLflow dans Docker.
-
-> ⚠️ En TP, **vous ne créez pas de stack** (`register`), vous utilisez uniquement celle
-> qui est déjà définie côté serveur.
-
----
-
-## 4. Dataset tiny COCO (person)
-
-Toujours depuis la racine du projet :
+La stack n'existait pas sur mon serveur, puisque je l'ai déployé moi-même. Je l'ai donc créée avec les commandes de l'annexe du sujet. Sortie complète : [`docs/captures/01_config_stack.txt`](docs/captures/01_config_stack.txt).
 
 ```bash
-python tools/make_tiny_person_from_coco128.py
-# et/ou dvc pull selon le TP
-```
-
-Le dataset minimal `tiny_coco` est ensuite utilisé par le script d’entraînement YOLO
-et par les steps du pipeline ZenML.
-
----
-
-## 5. Lancer le pipeline ZenML (baseline)
-
-Pipeline ZenML "baseline" (YOLO tiny, hyperparamètres par défaut) :
-
-```bash
-bash scripts/run_zenml_pipeline.sh
-# ou
-python -m src.zenml_pipelines.run_yolo_pipeline_baseline
-```
-
-Ce pipeline :
-
-* exécute les **steps ZenML** (préparation des données, entraînement, évaluation, …) ;
-* enregistre les **runs de pipeline** dans le **ZenML Server** ;
-* loggue les **métriques & artefacts de training** dans **MLflow**.
-
----
-
-## 6. Lancer une grille de pipelines ZenML
-
-Pour lancer une **grille de runs** (variations sur `imgsz`, `epochs`, etc.) :
-
-```bash
-bash scripts/run_zenml_grid.sh
-# ou
-python -m src.zenml_pipelines.run_yolo_pipeline_grid
-```
-
-Ce script lance plusieurs exécutions du pipeline avec des hyperparamètres différents.
-
----
-
-## 7. Où regarder ?
-
-* **ZenML Server** ([http://localhost:8080](http://localhost:8080))
-
-  * Vue **pipelines** : définition des pipelines ZenML.
-  * Vue **runs** : liste des exécutions (baseline + grille).
-  * Vue **stacks** : stack `mlflow_stack` (orchestrateur, artifact store MinIO, MLflow tracker).
-
-* **MLflow UI** ([http://localhost:5000](http://localhost:5000))
-
-  * Liste des runs (projet YOLO tiny).
-  * Métriques (`mAP@50`, précision, rappel, etc.).
-  * Artefacts : images de résultats, matrices de confusion, poids du modèle, …
-
-* **MinIO** ([http://localhost:9001](http://localhost:9001))
-
-  * Bucket `zenml-artifacts` : artefacts ZenML (tous les outputs des steps / pipelines).
-  * (Éventuellement) autres buckets utilisés comme **remote DVC** ou pour MLflow.
-
----
-
-## 8. (Annexe) Configuration initiale dans le conteneur ZenML Server
-
-> Cette section est uniquement pour la **configuration initiale** réalisée par
-> l’enseignant / admin. Les étudiants n’ont PAS à exécuter ces commandes.
-
-1. Dans la console MinIO ([http://localhost:9001](http://localhost:9001)), créer un **bucket** :
-
-   * nom : `zenml-artifacts`
-
-2. Ouvrir un shell dans le conteneur ZenML Server (nom à adapter selon le `docker-compose`) :
-
-```bash
-docker exec -it zenml-server bash
-```
-
-3. Dans le conteneur, exécuter :
-
-```bash
-# 1) Experiment tracker MLflow (MLflow est un autre service Docker, accessible via "mlflow")
-zenml experiment-tracker register mlflow_tracker \
-    --flavor=mlflow \
-    --tracking_uri=http://mlflow:5000 \
-    --tracking_token="dummy-token"
-
-# 2) Secret MinIO (identifiants du service MinIO)
-zenml secret create minio_zenml_secret \
-    --aws_access_key_id='minio' \
-    --aws_secret_access_key='minio12345'
-
-# 3) Artifact store ZenML sur MinIO (bucket zenml-artifacts)
-#    Attention : depuis le conteneur, MinIO est accessible via le hostname "minio"
-zenml artifact-store register minio_artifacts \
-    --flavor=s3 \
-    --path='s3://zenml-artifacts' \
+zenml experiment-tracker register mlflow_tracker --flavor=mlflow \
+    --tracking_uri=http://localhost:5001 --tracking_token=dummy-token
+zenml secret create minio_zenml_secret --aws_access_key_id=minio --aws_secret_access_key=minio12345
+zenml artifact-store register minio_artifacts --flavor=s3 --path=s3://zenml-artifacts \
     --authentication_secret=minio_zenml_secret \
-    --client_kwargs='{"endpoint_url": "http://localhost:9000", "region_name": "us-east-1"}'
-
-# 4) Orchestrateur local (exécution des steps sur la machine où le pipeline est lancé)
+    --client_kwargs='{"endpoint_url": "http://minio.orb.local:9000", "region_name": "us-east-1"}'
 zenml orchestrator register local_orch --flavor=local
-
-# 5) Stack complète : orchestrateur local + artifact store MinIO + MLflow tracker
-zenml stack register mlflow_stack \
-    -o local_orch -a minio_artifacts -e mlflow_tracker
-
-# 6) Définir cette stack comme stack par défaut dans le serveur
+zenml stack register mlflow_stack -o local_orch -a minio_artifacts -e mlflow_tracker
 zenml stack set mlflow_stack
 ```
 
-Après cette configuration :
+> **Endpoint MinIO** : le ZenML Server tourne dans un conteneur. Il remplace donc `localhost` et `127.0.0.1` par `host.docker.internal` dans la configuration de l'artifact store. Or ce nom n'est pas résolu sur le Mac, où s'exécutent les steps, et le premier run échouait avec *« Cannot connect to host host.docker.internal:9000 »*.
+>
+> J'utilise donc `minio.orb.local`, le nom DNS qu'OrbStack donne au conteneur `minio`. Avec Docker Desktop, on peut à la place ajouter `127.0.0.1 host.docker.internal` dans `/etc/hosts`.
 
-* la stack `mlflow_stack` est visible dans l’UI ZenML Server,
-* les étudiants n’ont plus qu’à faire :
+### 4. Données (DVC)
 
-  * `zenml connect http://localhost:8080`
-  * `zenml init`
-  * `zenml stack set mlflow_stack`
-  * puis lancer les pipelines.
+```bash
+dvc repro                                    # construit data/tiny_coco (étape make_tiny_person)
+dvc remote add -d storage s3://mlops-dvc
+dvc remote modify storage endpointurl http://localhost:9000
+dvc remote modify storage use_ssl false
+dvc remote modify --local storage access_key_id minio            # identifiants dans .dvc/config.local,
+dvc remote modify --local storage secret_access_key minio12345   # non versionné
+dvc push
+```
 
----
+Le `dvc.yaml` de départ déclarait `data/coco128` comme dépendance. Ce dossier n'est pas suivi, puisque le script le télécharge lui-même, et `dvc repro` échouait. Il ne dépend donc plus que du script.
 
+### 5. Lancer les pipelines
+
+```bash
+bash scripts/run_zenml_pipeline.sh     # baseline : epochs=3, imgsz=320
+bash scripts/run_zenml_grid.sh         # grille : epochs {3,5} × imgsz {320,416}
+python -m src.train_cv --exp-name cv_yolo_tiny_script   # (comparaison) script brut, sans ZenML
+```
+
+## Résultats
+
+### ZenML
+
+![Runs ZenML](docs/captures/zenml_liste_runs.png)
+
+![DAG du baseline](docs/captures/zenml_dag_baseline.jpg)
+
+Le run `grid_e3_sz320` a la même configuration que le baseline. ZenML a donc **réutilisé en cache** les steps d'entraînement et d'évaluation, et le run a pris 3 s au lieu de 18 s :
+
+![DAG avec cache](docs/captures/zenml_dag_cache.jpg)
+
+![Stack](docs/captures/zenml_stack.png)
+
+### MLflow (expérience `cv_yolo_tiny_zenml`)
+
+Chaque run MLflow porte le nom du run ZenML qui l'a produit, ainsi que le md5 DVC du dataset (tag `dataset_dvc_md5`).
+
+![Runs MLflow](docs/captures/mlflow_liste_runs.jpg)
+
+![Comparaison](docs/captures/mlflow_comparaison_parallel.png)
+
+![Métriques comparées](docs/captures/mlflow_comparaison_metriques.png)
+
+| Run | epochs | imgsz | val mAP50-95 | test mAP50 | **test mAP50-95** | test rappel |
+|---|---|---|---|---|---|---|
+| baseline | 3 | 320 | 0.519 | 0.663 | 0.428 | 0.553 |
+| grid | 5 | 320 | 0.511 | 0.658 | 0.425 | 0.553 |
+| grid | 3 | 416 | **0.615** | 0.725 | 0.453 | 0.660 |
+| grid | 5 | 416 | 0.589 | **0.763** | **0.481** | **0.689** |
+
+**Décision : `grid_e5_sz416` proposé pour Staging.** Il obtient le meilleur score sur le jeu de test, sur toutes les métriques sauf la précision. Il n'est pas proposé en Production, car les jeux de validation et de test sont minuscules. L'analyse complète, dont la réflexion sur l'apport de ZenML, est dans le [tableau de décision](reports/templates/decision_template_zenml.md).
+
+**Reproductibilité** : le script brut et le run baseline du pipeline donnent exactement les mêmes métriques (0.710 / 0.519 en validation). Relancer toute la grille redonne aussi des chiffres identiques.
+
+## Corrections apportées au dépôt de départ
+
+| Problème | Correction |
+|---|---|
+| Les steps n'échangeaient aucune donnée : l'entraînement était lancé en sous-processus, le step d'évaluation ne faisait qu'un `print`, et une erreur d'entraînement ne faisait pas échouer le pipeline. | Steps avec **artefacts typés** (dataset → poids, métriques, run_id → rapport), une évaluation réelle sur le split test, et des exceptions qui remontent. |
+| Le run MLflow n'était pas relié au pipeline, et le nom d'expérience était codé en dur. | Run ouvert par l'**experiment tracker de la stack** (`experiment_tracker=` sur le step) et nommé comme le run ZenML. |
+| `optimizer=auto`, mauvais dossier de résultats, callback MLflow d'Ultralytics (bugs du TP4) | Repris dans `src/yolo_core.py` (SGD, `trainer.save_dir`, callback désactivé). |
+| `configs/tiny_coco.yaml` utilisait `test: images/val` | Utilisation de `data/tiny_coco.yaml`, avec de vrais splits train / val / test. |
+| Ultralytics écrivait ses résultats dans le dossier `runs/` du TP4 : son réglage global `runs_dir` est partagé entre projets. | Dossier de sortie absolu propre au projet (`RUNS_DIR`). |
+| L'artefact `best.pt` revient de ZenML sans extension (`file_data`), et Ultralytics le refuse. | Copie temporaire en `.pt` avant l'évaluation. |
+| `zenml connect` supprimé, images `latest` (serveur ≠ client), `minio/minio` retirée de Docker Hub, artefacts MLflow hors de MinIO | `zenml login`, serveur fixé en **0.99.0** (même version que le client), `pgsty/minio`, MLflow 2.22.4 + boto3 avec artefacts dans MinIO, healthchecks et ports configurables. |
+| Télémétrie ZenML active par défaut | Désactivée côté serveur (`ZENML_ANALYTICS_OPT_IN=false`) et côté client. |
