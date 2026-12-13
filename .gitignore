@@ -19,3 +19,7 @@ data/tiny_coco/
 
 *.log
 *.pyc
+.env
+runs/
+build/
+*.pt
